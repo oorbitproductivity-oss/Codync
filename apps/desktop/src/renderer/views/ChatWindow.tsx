@@ -23,6 +23,7 @@ import { useApp, StoreContext } from '../store/context'
 import { analytics } from '../store/analytics'
 import { errorText } from '../lib/error-text'
 import { refKey, sameRef, parseRef, type BotRef } from '../lib/bot-ref'
+import { nth, stepped } from '../lib/bot-keys'
 import type { AppModel } from '../store/app-model'
 import type { BotStore } from '../store/bot-store'
 import { useComputerRoster } from '../store/computer-roster'
@@ -390,6 +391,13 @@ function ChatSplitView() {
         if (c.kind === 'find') page === 'bots' && app.selection ? find.open() : setSearching(true)
         if (c.kind === 'networkSettings') setPage('network')
         if (c.kind === 'toggleSidebar') setListHidden(!prefs.listHidden.get())
+        if (c.kind === 'stepBot' || c.kind === 'nthBot') {
+          const refs = roster.navigable.map((i) => i.ref)
+          const ref = c.kind === 'stepBot' ? stepped(refs, refs.findIndex((r) => sameRef(r, app.selection)), c.by) : nth(refs, c.n)
+          if (ref) openBot(ref)
+          const shortcut = c.kind === 'nthBot' ? 'bot_number' : c.by > 0 ? 'next_bot' : 'previous_bot'
+          analytics.track({ event: 'keyboard_shortcut_used', shortcut })
+        }
         // The window's own handler selects the bot; its chat is on the Bots page.
         if (c.kind === 'openBot') setPage('bots')
         if (c.kind === 'openAlert') {

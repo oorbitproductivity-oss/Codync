@@ -95,6 +95,8 @@ export type AnalyticsEvent =
   | { event: 'connector_connect_finished'; from: ConnectorFrom; outcome: 'connected' | 'cancelled' }
   | { event: 'connector_connect_finished'; from: ConnectorFrom; outcome: 'failed'; error: ConnectFailure }
   | { event: 'conversation_find_opened' }
+  /** A View menu shortcut moved between bots or to the message box. */
+  | { event: 'keyboard_shortcut_used'; shortcut: 'next_bot' | 'previous_bot' | 'bot_number' | 'focus_composer' }
   | { event: 'conversation_find_searched'; found: boolean }
   | { event: 'quote_opened'; found: boolean }
   /** A row of a bot's threads outside its seats was opened: a thread that takes none, or a group reply thread. */

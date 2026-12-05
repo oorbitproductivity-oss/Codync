@@ -52,6 +52,8 @@ pub enum Event {
     /// What a Connect on a connector's detail sheet came to.
     ConnectorConnectFinished,
     ConversationFindOpened,
+    /// A desktop keyboard shortcut moved between bots or to the message box.
+    KeyboardShortcutUsed,
     ConversationFindSearched,
     QuoteOpened,
     /// A row of a bot's threads outside its seats was opened (a thread that takes no seat, or a group reply thread).
@@ -477,6 +479,7 @@ impl Event {
             Self::ConnectorConnectTapped => "connector_connect_tapped",
             Self::ConnectorConnectFinished => "connector_connect_finished",
             Self::ConversationFindOpened => "conversation_find_opened",
+            Self::KeyboardShortcutUsed => "keyboard_shortcut_used",
             Self::ConversationFindSearched => "conversation_find_searched",
             Self::QuoteOpened => "quote_opened",
             Self::OutsideThreadOpened => "outside_thread_opened",

@@ -117,6 +117,10 @@ pub enum Reported {
     },
     /// Find in a conversation opened (desktop ⌘F, terminal `/` or ^f).
     ConversationFindOpened,
+    /// A desktop keyboard shortcut moved between bots or to the message box (desktop menu).
+    KeyboardShortcutUsed {
+        shortcut: Shortcut,
+    },
     ConversationFindSearched {
         /// Whether the search found anything; never the text searched for.
         found: bool,
@@ -735,6 +739,19 @@ pub enum SetupFailure {
     Other,
 }
 
+/// Which desktop keyboard shortcut was used (`keyboard_shortcut_used`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shortcut {
+    NextBot,
+    PreviousBot,
+    /// Ctrl/⌘ 1–9: a bot by its place in the list.
+    BotNumber,
+    FocusComposer,
+    #[serde(other)]
+    Other,
+}
+
 /// Which kind of thread outside a bot's seats a row opened (`outside_thread_opened`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -939,6 +956,10 @@ mod tests {
                 Event::ConversationFindSearched,
             ),
             (json!({"event": "quote_opened", "app": "desktop", "found": false}), Event::QuoteOpened),
+            (
+                json!({"event": "keyboard_shortcut_used", "app": "desktop", "shortcut": "bot_number"}),
+                Event::KeyboardShortcutUsed,
+            ),
             (json!({"event": "outside_thread_opened", "app": "desktop", "kind": "reply"}), Event::OutsideThreadOpened),
             (json!({"event": "group_task_opened", "app": "desktop", "found": true}), Event::GroupTaskOpened),
             (json!({"event": "needs_you_opened", "app": "desktop", "target": "no_card"}), Event::NeedsYouOpened),

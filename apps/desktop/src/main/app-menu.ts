@@ -84,6 +84,20 @@ export function applyMenu(language: TraySummary['language'], send: (command: Win
         { label: tr('Next match'), accelerator: 'CmdOrCtrl+G', click: () => send({ kind: 'findStep', forward: true }, false) },
         { label: tr('Previous match'), accelerator: 'Shift+CmdOrCtrl+G', click: () => send({ kind: 'findStep', forward: false }, false) },
         { label: tr('Toggle Sidebar'), accelerator: 'Ctrl+CmdOrCtrl+S', click: () => send({ kind: 'toggleSidebar' }, false) },
+        { type: 'separator' },
+        { label: tr('Next bot'), accelerator: 'Shift+CmdOrCtrl+]', click: () => send({ kind: 'stepBot', by: 1 }) },
+        { label: tr('Previous bot'), accelerator: 'Shift+CmdOrCtrl+[', click: () => send({ kind: 'stepBot', by: -1 }) },
+        {
+          // A submenu, not hidden items: Windows and Linux drop the shortcuts of items that aren't shown.
+          label: tr('Go to bot'),
+          submenu: Array.from({ length: 9 }, (_, i) => ({
+            label: i === 8 ? tr('Last bot') : tr('Bot {n}').replaceAll('{n}', String(i + 1)),
+            accelerator: `CmdOrCtrl+${i + 1}`,
+            click: () => send({ kind: 'nthBot', n: i + 1 }),
+          })),
+        },
+        { label: tr('Message box'), accelerator: 'CmdOrCtrl+L', click: () => send({ kind: 'focusComposer' }) },
+        { type: 'separator' },
         { label: tr('Conversation details'), accelerator: 'Alt+CmdOrCtrl+I', click: () => send({ kind: 'toggleDetails' }, false) },
         { label: tr('Refresh'), accelerator: 'CmdOrCtrl+R', click: () => send({ kind: 'refresh' }, false) },
         { type: 'separator' },

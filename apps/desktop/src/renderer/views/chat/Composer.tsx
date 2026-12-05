@@ -121,6 +121,17 @@ function DestinationComposer({ botId, reply, about, thread, cancelReply, onCall,
   useEffect(() => {
     if (reply) field.current?.focus()
   }, [reply])
+  // ⌘L brings the caret here, to the box in sight (not one behind a covering panel or in a closed artifact).
+  useEffect(
+    () =>
+      window.codync.app.onCommand((c) => {
+        const el = field.current
+        if (c.kind !== 'focusComposer' || !el || !el.offsetParent) return
+        el.focus()
+        analytics.track({ event: 'keyboard_shortcut_used', shortcut: 'focus_composer' })
+      }),
+    [],
+  )
   // A thread opened or about to start is there to be written to.
   useEffect(() => {
     if (thread) field.current?.focus({ preventScroll: true })

@@ -159,6 +159,12 @@ export type WindowCommand =
   /** ⌘G / ⇧⌘G: the next or previous match of the open find bar. */
   | { kind: 'findStep'; forward: boolean }
   | { kind: 'toggleSidebar' }
+  /** ⇧⌘] / ⇧⌘[: the next or previous bot in the list. */
+  | { kind: 'stepBot'; by: 1 | -1 }
+  /** ⌘1–⌘9: the bot at that place in the list (⌘9: the last). */
+  | { kind: 'nthBot'; n: number }
+  /** ⌘L: the caret into the open conversation's message box. */
+  | { kind: 'focusComposer' }
   | { kind: 'toggleDetails' }
   | { kind: 'refresh' }
   | { kind: 'respondPermission'; ref: string; entryId: string; optionId: string }
