@@ -490,7 +490,10 @@ mod tests {
 
     #[test]
     fn package_names_drop_the_version() {
-        assert_eq!(package_name("@agentclientprotocol/claude-agent-acp@0.115.0"), "@agentclientprotocol/claude-agent-acp");
+        assert_eq!(
+            package_name("@agentclientprotocol/claude-agent-acp@0.115.0"),
+            "@agentclientprotocol/claude-agent-acp"
+        );
         assert_eq!(package_name("@s/x"), "@s/x");
         assert_eq!(package_name("tool@1.2.3"), "tool");
         assert_eq!(package_name("tool"), "tool");
