@@ -206,8 +206,8 @@ pub async fn command(agent: &Value, progress: impl Fn(&str)) -> Result<Cmd> {
             })
         }
         Some(Launch::Npx) => {
-            prepare_npx(d["npx"]["package"].as_str().unwrap_or_default(), name, &progress).await?;
-            Ok(npx_cmd(&d["npx"]))
+            let dir = prepare_npx(d["npx"]["package"].as_str().unwrap_or_default(), name, &progress).await?;
+            Ok(installed_npx_cmd(&dir, &d["npx"]).unwrap_or_else(|| npx_cmd(&d["npx"])))
         }
         Some(Launch::Uvx) => Ok(Cmd {
             program: format!(
@@ -233,17 +233,47 @@ fn npx_cmd(npx: &Value) -> Cmd {
     }
 }
 
+/// The package npx already installed in `dir`, started with `node` directly. `npx -y` re-resolves the package on
+/// every start (about two seconds on Windows, where it also runs through two `cmd.exe` shims), and each bot session
+/// starts one. `None` when the install doesn't name a single script to run: then npx starts it as before.
+fn installed_npx_cmd(dir: &Path, npx: &Value) -> Option<Cmd> {
+    let name = package_name(npx["package"].as_str()?);
+    let root = dir.join("node_modules").join(contained(name)?);
+    let manifest: Value = serde_json::from_slice(&std::fs::read(root.join("package.json")).ok()?).ok()?;
+    let script = root.join(contained(bin_script(&manifest, name)?)?);
+    script.is_file().then(|| Cmd {
+        program: format!("{}node {}", env_prefix(&npx["env"]), shell::quote(&script.to_string_lossy())),
+        args: args_of(npx),
+    })
+}
+
+/// `@scope/name` or `name` out of a package spec that may end in `@version`.
+fn package_name(spec: &str) -> &str {
+    let from = usize::from(spec.starts_with('@'));
+    spec[from..].find('@').map_or(spec, |at| &spec[..from + at])
+}
+
+/// The script `npx <package>` runs: a lone `bin`, or the entry named after the package (npm's own rule).
+fn bin_script<'a>(manifest: &'a Value, name: &str) -> Option<&'a str> {
+    match &manifest["bin"] {
+        Value::String(s) => Some(s),
+        Value::Object(bins) if bins.len() == 1 => bins.values().next()?.as_str(),
+        Value::Object(bins) => bins.get(name.rsplit('/').next()?)?.as_str(),
+        _ => None,
+    }
+}
+
 /// npx installs a package into `<npm cache>/_npx/<hash>` and writes its `package.json` last.
 /// An install cut short (the first Codex download takes minutes, longer than the ACP handshake
 /// may) leaves the packages without their bin links, and npx then fails with "command not
 /// found" on every later run. So the download happens here, without the handshake's timeout,
 /// and a half-finished one is started over.
-async fn prepare_npx(package: &str, name: &str, progress: &impl Fn(&str)) -> Result<()> {
+async fn prepare_npx(package: &str, name: &str, progress: &impl Fn(&str)) -> Result<PathBuf> {
     static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one_at_a_time = INSTALLING.lock().await;
     let dir = npm_cache().await?.join("_npx").join(npx_hash(package));
     if tokio::fs::try_exists(dir.join("package.json")).await.unwrap_or(false) {
-        return Ok(());
+        return Ok(dir);
     }
     let _ = tokio::fs::remove_dir_all(&dir).await;
     progress(&format!("Downloading {name}…"));
@@ -256,7 +286,7 @@ async fn prepare_npx(package: &str, name: &str, progress: &impl Fn(&str)) -> Res
         .kill_on_drop(true)
         .output();
     let failure = match tokio::time::timeout(Duration::from_mins(20), install).await {
-        Ok(Ok(out)) if out.status.success() => return Ok(()),
+        Ok(Ok(out)) if out.status.success() => return Ok(dir),
         Ok(Ok(out)) => npm_error(&String::from_utf8_lossy(&out.stderr)).to_owned(),
         Ok(Err(e)) => format!("{e}"),
         Err(_) => "timed out".to_owned(),
@@ -456,6 +486,41 @@ mod tests {
         let expected =
             if cfg!(windows) { "K=v npx -y @s/x@1.0.0 --acp \"a b\"" } else { "env K=v npx -y @s/x@1.0.0 --acp 'a b'" };
         assert_eq!(npx_cmd(&npx).acp(), expected);
+    }
+
+    #[test]
+    fn package_names_drop_the_version() {
+        assert_eq!(package_name("@agentclientprotocol/claude-agent-acp@0.115.0"), "@agentclientprotocol/claude-agent-acp");
+        assert_eq!(package_name("@s/x"), "@s/x");
+        assert_eq!(package_name("tool@1.2.3"), "tool");
+        assert_eq!(package_name("tool"), "tool");
+    }
+
+    #[test]
+    fn the_bin_npx_would_run_is_picked() {
+        assert_eq!(bin_script(&json!({"bin": "dist/index.js"}), "@s/x"), Some("dist/index.js"));
+        assert_eq!(bin_script(&json!({"bin": {"other": "a.js"}}), "@s/x"), Some("a.js"));
+        assert_eq!(bin_script(&json!({"bin": {"x": "x.js", "y": "y.js"}}), "@s/x"), Some("x.js"));
+        assert_eq!(bin_script(&json!({"bin": {"y": "y.js", "z": "z.js"}}), "@s/x"), None);
+        assert_eq!(bin_script(&json!({}), "@s/x"), None);
+    }
+
+    #[test]
+    fn an_installed_package_starts_with_node() {
+        let dir = std::env::temp_dir().join(format!("codync-npx-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("node_modules").join("@s").join("x");
+        std::fs::create_dir_all(root.join("dist")).unwrap();
+        std::fs::write(root.join("package.json"), r#"{"bin": {"x": "dist/index.js"}}"#).unwrap();
+        let npx = json!({"package": "@s/x@1.0.0", "args": ["--acp"]});
+        assert!(installed_npx_cmd(&dir, &npx).is_none(), "no script yet");
+        std::fs::write(root.join("dist").join("index.js"), "").unwrap();
+        let cmd = installed_npx_cmd(&dir, &npx).expect("installed");
+        assert!(cmd.program.starts_with("node "), "{}", cmd.program);
+        assert!(cmd.program.contains("index.js"));
+        assert_eq!(cmd.args, "--acp");
+        let escape = json!({"package": "../x@1.0.0"});
+        assert!(installed_npx_cmd(&dir, &escape).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
