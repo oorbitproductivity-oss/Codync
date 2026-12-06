@@ -3,16 +3,22 @@
 //! place as a server with no tools: an agent that stops every turn for one server that failed (Antigravity) goes on
 //! without it.
 
+use crate::LockExt as _;
 use crate::market::unavailable::Stage;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 
 /// How long the host may take to give the command and keys: it first checks the registry for a newer version (15 s)
 /// and reads each saved 1Password value (up to 20 s each).
 const RUNTIME_WAIT: Duration = Duration::from_mins(3);
+/// How much of what a connector last wrote on stderr says why it exited.
+const STDERR_TAIL: usize = 1500;
+/// How long its stderr may stay open after it exited (a child it started can hold it).
+const STDERR_GRACE: Duration = Duration::from_secs(2);
 
 /// Runs connector `connector` for `bot`'s chat on stdio until the agent closes it.
 pub async fn serve_local(connector: String, bot: Option<String>, port: u16) -> Result<()> {
@@ -20,8 +26,21 @@ pub async fn serve_local(connector: String, bot: Option<String>, port: u16) -> R
     let token = token.trim();
     let (stage, error) = match start(&connector, token, port).await {
         Ok(mut child) => {
-            if !child.wait().await?.success() {
-                anyhow::bail!("Connector exited unsuccessfully");
+            let said = Arc::new(Mutex::new(String::new()));
+            let drain = child.stderr.take().map(|stderr| tokio::spawn(keep_tail(stderr, said.clone())));
+            let status = child.wait().await?;
+            if !status.success() {
+                // Its own words are the only clue to why (a missing runtime, a lock, a crash): the agent's MCP log
+                // shows this error, where "exited unsuccessfully" alone told nobody anything. What was read counts
+                // even when a child it left keeps the pipe open past the grace.
+                if let Some(drain) = drain {
+                    let _ = tokio::time::timeout(STDERR_GRACE, drain).await;
+                }
+                let said = tail(said.locked().trim(), STDERR_TAIL).to_owned();
+                if said.is_empty() {
+                    anyhow::bail!("Connector exited unsuccessfully ({status})");
+                }
+                anyhow::bail!("Connector exited unsuccessfully ({status}): {said}");
             }
             return Ok(());
         }
@@ -58,10 +77,33 @@ async fn start(connector: &str, token: &str, port: u16) -> Result<tokio::process
     child
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| (Stage::Start, format!("couldn't start {command}: {e}")))
+}
+
+/// Reads a connector's stderr to its end, so it never blocks on a full pipe, keeping its last bytes in `said`. Bytes,
+/// not lines: a message in a legacy code page (Windows) or a line with no end mustn't stop the reading.
+async fn keep_tail(mut stderr: tokio::process::ChildStderr, said: Arc<Mutex<String>>) {
+    let mut chunk = [0u8; 4096];
+    while let Ok(read @ 1..) = stderr.read(&mut chunk).await {
+        let mut kept = said.locked();
+        kept.push_str(&String::from_utf8_lossy(&chunk[..read]));
+        if kept.len() > STDERR_TAIL * 4 {
+            let cut = kept.len() - tail(&kept, STDERR_TAIL).len();
+            kept.drain(..cut);
+        }
+    }
+}
+
+/// The last `max` bytes of `text` or fewer, starting on a character.
+fn tail(text: &str, max: usize) -> &str {
+    let mut start = text.len().saturating_sub(max);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
 }
 
 /// An MCP server with no tools, telling why in its instructions, until the agent closes stdin.
@@ -103,6 +145,13 @@ fn answer(msg: &Value, connector: &str, why: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stderr_tail_keeps_the_end_on_a_character() {
+        assert_eq!(tail("short", 100), "short");
+        assert_eq!(tail("abcdef", 3), "def");
+        assert_eq!(tail("ab\u{e9}cd", 3), "cd");
+    }
 
     #[test]
     fn a_connector_that_didnt_start_answers_with_no_tools() {
